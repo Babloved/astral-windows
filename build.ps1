@@ -27,7 +27,7 @@ if (!$ReuseBinaries) {
 }
 & $Python -m unittest discover -s tests
 Confirm-Success
-& $Python -m PyInstaller --noconfirm --onefile --windowed --runtime-tmpdir '%LOCALAPPDATA%\Astral\cache' --noupx --log-level WARN --name Astral-Windows-x64 --icon "$PSScriptRoot\share\astral.png" --specpath build --paths "$PSScriptRoot\src" --add-data "$PSScriptRoot\share;share" --add-data "$PSScriptRoot\licenses;licenses" --add-binary "$PSScriptRoot\bin\mihomo.exe;bin" --add-binary "$PSScriptRoot\bin\astral-relay.exe;bin" src/launcher.py
+& $Python -m PyInstaller --noconfirm --onefile --windowed --runtime-tmpdir '.' --noupx --log-level WARN --name Astral-Windows-x64 --icon "$PSScriptRoot\share\astral.png" --specpath build --paths "$PSScriptRoot\src" --add-data "$PSScriptRoot\share;share" --add-data "$PSScriptRoot\licenses;licenses" --add-binary "$PSScriptRoot\bin\mihomo.exe;bin" --add-binary "$PSScriptRoot\bin\astral-relay.exe;bin" src/launcher.py
 Confirm-Success
 $file = Get-Item dist\Astral-Windows-x64.exe
 $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

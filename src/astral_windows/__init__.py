@@ -1,5 +1,5 @@
 """Астрал для Windows — десктоп-клиент с локальным SOCKS5/HTTP прокси."""
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 APP_NAME = "Астрал"
 APP_ID = "astral-windows"

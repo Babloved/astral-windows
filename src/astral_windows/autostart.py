@@ -1,38 +1,58 @@
-"""Автозапуск текущего пользователя Windows без прав администратора."""
+"""Ярлык автозапуска текущего пользователя Windows."""
 
 import subprocess
 import sys
-import winreg
 from pathlib import Path
 
-RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VALUE = "AstralWindows"
+import pythoncom
+from win32com.shell import shell, shellcon
 
 
-def launch_command() -> str:
+def shortcut_path() -> Path:
+    directory = shell.SHGetFolderPath(0, shellcon.CSIDL_STARTUP, None, 0)
+    return Path(directory) / "Astral Windows.lnk"
+
+
+def _link():
+    return pythoncom.CoCreateInstance(
+        shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IShellLink
+    )
+
+
+def _target():
     exe = Path(sys.executable)
     if getattr(sys, "frozen", False):
-        args = [str(exe)]
-    else:
-        args = [str(exe.with_name("pythonw.exe")), str(Path(__file__).parents[1] / "launcher.py")]
-    return subprocess.list2cmdline([*args, "--minimized"])
+        return exe, "--minimized"
+    launcher = Path(__file__).parents[1] / "launcher.py"
+    return exe.with_name("pythonw.exe"), subprocess.list2cmdline([str(launcher), "--minimized"])
 
 
 def is_enabled() -> bool:
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            return winreg.QueryValueEx(key, VALUE)[0] == launch_command()
-    except OSError:
+        path = shortcut_path()
+        if not path.is_file():
+            return False
+        link = _link()
+        link.QueryInterface(pythoncom.IID_IPersistFile).Load(str(path))
+        exe, args = _target()
+        return Path(link.GetPath(0)[0]) == exe and link.GetArguments() == args
+    except (OSError, pythoncom.com_error):
         return False
 
 
 def sync(enabled: bool) -> None:
-    if enabled:
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
-            winreg.SetValueEx(key, VALUE, 0, winreg.REG_SZ, launch_command())
-    else:
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
-                winreg.DeleteValue(key, VALUE)
-        except FileNotFoundError:
-            pass
+    try:
+        path = shortcut_path()
+        if not enabled:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        exe, args = _target()
+        link = _link()
+        link.SetPath(str(exe))
+        link.SetWorkingDirectory(str(exe.parent))
+        link.SetArguments(args)
+        link.SetDescription("Запустить Астрал в трее")
+        link.QueryInterface(pythoncom.IID_IPersistFile).Save(str(path), True)
+    except pythoncom.com_error as exc:
+        raise OSError(str(exc)) from exc

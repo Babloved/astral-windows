@@ -98,7 +98,8 @@ class ProfileStore:
             for item in raw:
                 if isinstance(item, dict):
                     profile = Profile.from_dict(item)
-                    if profile.id:
+                    if profile.id and profile.file.suffix == ".yaml":
+                        profile.path = str(self.dir / profile.file.name)
                         profiles.append(profile)
         self.profiles = profiles
         self._fix_missing()
@@ -120,7 +121,7 @@ class ProfileStore:
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.index_path.with_suffix(".tmp")
         tmp.write_text(
-            json.dumps([p.to_dict() for p in self.profiles], ensure_ascii=False, indent=2),
+            json.dumps([dict(p.to_dict(), path=p.file.name) for p in self.profiles], ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         tmp.replace(self.index_path)

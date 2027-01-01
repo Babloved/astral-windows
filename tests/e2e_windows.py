@@ -62,7 +62,6 @@ def main():
     settings.save()
     ProfileStore().add_text("proxies:\n  - {name: test, type: socks5, server: 127.0.0.1, port: 1}\nrules:\n  - MATCH,DIRECT\n", "Локальный тест")
     api = MihomoApi(control, settings.get("controller_secret"))
-    lock = util.config_dir() / "astral.lock"
 
     def ready():
         try:
@@ -74,7 +73,7 @@ def main():
     def exercise():
         assert http_via_proxy(mixed, f"http://127.0.0.1:{target}/") == b"astral-ok"
         assert b"astral-ok" in socks5_http(mixed, "127.0.0.1", target)
-        assert (util.mihomo_home() / "geoip.metadb").stat().st_size > 1000000
+        assert (portable / "data" / "mihomo" / "geoip.metadb").stat().st_size > 1000000
         print("EXE + GeoIP + HTTP + SOCKS5 OK", flush=True)
 
     def start(*args, **kwargs):
@@ -85,18 +84,21 @@ def main():
     launch = subprocess.Popen
     children = []
     with tempfile.TemporaryDirectory(prefix="Астрал тест ", dir=ROOT / "build") as tmp:
-        os.environ.update(LOCALAPPDATA=tmp)
         current = Path(tmp) / updates.ASSET
         shutil.copyfile(ROOT / "dist" / updates.ASSET, current)
+        portable = Path(tmp) / "AstralData"
+        shutil.copytree(HOME, portable)
+        lock = portable / "config" / "astral.lock"
+        os.environ.pop("ASTRAL_HOME", None)
         try:
-            first = start([str(current)])
+            first = start([str(current)], cwd=tmp)
             def running():
                 if first.poll() is not None:
                     raise RuntimeError(f"EXE exited with {first.returncode}")
                 return ready()
             pid = until(running)
             exercise()
-            assert subprocess.run([str(current)], timeout=30).returncode == 0
+            assert subprocess.run([str(current)], cwd=tmp, timeout=30).returncode == 0
             assert ready() == pid
             print("Single instance OK", flush=True)
             staged = current.with_suffix(".tmp")

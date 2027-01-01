@@ -37,7 +37,11 @@ def _env_path(name: str) -> Path | None:
 
 
 def _home() -> Path:
-    return _env_path("ASTRAL_HOME") or (
+    if override := _env_path("ASTRAL_HOME"):
+        return override
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent / "AstralData"
+    return (
         (_env_path("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Astral"
     )
 

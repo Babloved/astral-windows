@@ -17,17 +17,31 @@ from astral_windows.settings import Settings
 
 class WindowsTest(unittest.TestCase):
     def test_autostart(self):
-        with mock.patch.object(autostart, "winreg") as reg, \
-             mock.patch.object(sys, "frozen", True, create=True), \
-             mock.patch.object(sys, "executable", r"C:\Астрал тест\Astral.exe"):
-            command = autostart.launch_command()
-            self.assertEqual(command, r'"C:\Астрал тест\Astral.exe" --minimized')
-            autostart.sync(True)
-            reg.SetValueEx.assert_called_once_with(mock.ANY, autostart.VALUE, 0, reg.REG_SZ, command)
-            reg.QueryValueEx.return_value = (command, reg.REG_SZ)
-            self.assertTrue(autostart.is_enabled())
-            autostart.sync(False)
-            reg.DeleteValue.assert_called_once_with(mock.ANY, autostart.VALUE)
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "Мой Астрал.exe"
+            exe.touch()
+            shortcut = Path(tmp) / "Астрал.lnk"
+            with mock.patch.object(autostart, "shortcut_path", return_value=shortcut), \
+                 mock.patch.object(sys, "frozen", True, create=True), \
+                 mock.patch.object(sys, "executable", str(exe)):
+                autostart.sync(True)
+                self.assertTrue(autostart.is_enabled())
+                link = autostart._link()
+                link.QueryInterface(autostart.pythoncom.IID_IPersistFile).Load(str(shortcut))
+                self.assertEqual(Path(link.GetWorkingDirectory()), exe.parent)
+                self.assertEqual(link.GetArguments(), "--minimized")
+                autostart.sync(False)
+                self.assertFalse(shortcut.exists())
+
+    def test_move_profiles(self):
+        from astral_windows.profiles import ProfileStore
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "profiles"
+            old = ProfileStore(directory).ensure_vk_profile()
+            moved = directory.rename(Path(tmp) / "перенос")
+            new = ProfileStore(moved).get(old.id)
+            self.assertEqual(new.file.parent, moved)
+            self.assertTrue(new.file.exists())
 
     def test_local_app_data(self):
         with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"C:\Тест", "ASTRAL_HOME": ""}):
