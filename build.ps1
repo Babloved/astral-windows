@@ -20,14 +20,16 @@ if (!$ReuseBinaries) {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
-    & $Go -C $Mihomo build -mod=readonly -tags with_gvisor -trimpath -ldflags "-s -w -X github.com/metacubex/mihomo/constant.Version=v$version-astral" -o "$PSScriptRoot\bin\mihomo.exe" .
+    & $Go -C $Mihomo build -mod=readonly -tags with_gvisor -trimpath -ldflags "-s -w -X github.com/metacubex/mihomo/constant.Version=v$version-astral" -o "$PSScriptRoot\bin\mihomo.exe" "$PSScriptRoot\native\main.go"
     Confirm-Success
     & $Go -C $Relay build -mod=readonly -trimpath -ldflags '-s -w' -o "$PSScriptRoot\bin\astral-relay.exe" .
     Confirm-Success
 }
 & $Python -m unittest discover -s tests
 Confirm-Success
-& $Python -m PyInstaller --noconfirm --onefile --windowed --runtime-tmpdir '.' --noupx --log-level WARN --name Astral-Windows-x64 --icon "$PSScriptRoot\share\astral.png" --specpath build --paths "$PSScriptRoot\src" --add-data "$PSScriptRoot\share;share" --add-data "$PSScriptRoot\licenses;licenses" --add-binary "$PSScriptRoot\bin\mihomo.exe;bin" --add-binary "$PSScriptRoot\bin\astral-relay.exe;bin" src/launcher.py
+$coreHash = (Get-FileHash bin\mihomo.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+"SHA256 = '$coreHash'" | Set-Content -Encoding ascii build\_astral_core_hash.py
+& $Python -m PyInstaller --noconfirm --onefile --windowed --runtime-tmpdir '.' --noupx --log-level WARN --name Astral-Windows-x64 --icon "$PSScriptRoot\share\astral.png" --specpath build --paths "$PSScriptRoot\src" --paths "$PSScriptRoot\build" --add-data "$PSScriptRoot\share;share" --add-data "$PSScriptRoot\licenses;licenses" --add-binary "$PSScriptRoot\bin\mihomo.exe;bin" --add-binary "$PSScriptRoot\bin\astral-relay.exe;bin" src/launcher.py
 Confirm-Success
 $file = Get-Item dist\Astral-Windows-x64.exe
 $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

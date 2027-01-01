@@ -60,6 +60,11 @@ def main() -> int:
         app.processEvents()
         window.grab().save(str(out_dir / f"windows-{name}.png"))
 
+    window._show_page(0)
+    window.transport.button(1).click()
+    app.processEvents()
+    window.grab().save(str(out_dir / "windows-vpn.png"))
+    window.transport.button(0).click()
     window.resize(760, 550)
     for index, name in enumerate(pages):
         window.nav_group.button(index).click()

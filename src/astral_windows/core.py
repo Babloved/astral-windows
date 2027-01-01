@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import runtime_config, util
+from .vpn import VpnSession
 
 
 class ApiError(Exception):
@@ -98,13 +99,16 @@ class MihomoCore:
         self.settings = settings
         self.log_callback = log_callback or (lambda line: None)
         self.process: subprocess.Popen[str] | None = None
-        self.api: MihomoApi | None = None
+        self.api: MihomoApi | VpnSession | None = None
+        self.vpn: VpnSession | None = None
         self._reader: threading.Thread | None = None
         self._last_lines: list[str] = []
         self._lock = threading.Lock()
 
     # -- состояние ----------------------------------------------------------
     def is_running(self) -> bool:
+        if self.vpn is not None:
+            return self.vpn.is_running()
         proc = self.process
         return proc is not None and proc.poll() is None
 
@@ -116,6 +120,13 @@ class MihomoCore:
             self.log_callback(line)
 
     # -- запуск/остановка ---------------------------------------------------
+    def start_vpn(self, request: dict) -> VpnSession:
+        self.stop()
+        self.vpn = VpnSession()
+        self.vpn.start(request)
+        self.api = self.vpn
+        return self.vpn
+
     def start(self, config_path: Path, wait_seconds: float = 12.0) -> MihomoApi:
         self.stop()
         binary = util.mihomo_binary()
@@ -176,6 +187,9 @@ class MihomoCore:
     def stop(self) -> None:
         proc, self.process = self.process, None
         self.api = None
+        if self.vpn is not None:
+            self.vpn.stop()
+            self.vpn = None
         if proc is None:
             return
         try:

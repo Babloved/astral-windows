@@ -11,7 +11,8 @@ from typing import Any, Callable
 from PyQt5.QtCore import QObject, QThread, pyqtSignal
 
 from . import runtime_config, util, vk
-from .core import ApiError, MihomoApi, MihomoCore
+from .core import MihomoApi, MihomoCore
+from .vpn import VpnSession
 from .joiner import Joiner
 from .profiles import Profile, ProfileStore
 from .settings import Settings
@@ -82,7 +83,7 @@ class Controller(QObject):
                 settings.save()
         self.started_at = 0.0
         self.runtime_info: runtime_config.RuntimeInfo | None = None
-        self.api: MihomoApi | None = None
+        self.api: MihomoApi | VpnSession | None = None
         self.joiner_status = ""
         self.joiner_detail = ""
         self.selected_proxy = ""
@@ -164,6 +165,9 @@ class Controller(QObject):
 
     def _disconnect_worker(self) -> None:
         self._stop_runtime()
+        if self.core.vpn and self.core.is_running():
+            self._set_state("connected", phase="VPN ещё работает. Повторите отключение.")
+            return
         # дождаться, пока рабочий поток подключения увидит отмену
         worker = self._worker
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
@@ -216,20 +220,44 @@ class Controller(QObject):
     def _connect_normal(self, profile: Profile, cancel: threading.Event) -> None:
         self._check_cancel(cancel)
         info = runtime_config.write_runtime_config(Path(profile.path), profile.kind, self.settings)
-        self.runtime_info = info
-        self.phase = "Запускаю ядро…"
+        self._start_core(profile, info, cancel)
+
+    def _start_core(self, profile: Profile, info: runtime_config.RuntimeInfo, cancel: threading.Event) -> None:
+        vpn = info.vpn_request is not None
+        self.phase = "Подтвердите запуск VPN в Windows…" if vpn else "Запускаю ядро…"
         self.stateChanged.emit()
-        self._check_cancel(cancel)
         with self._op_lock:
             self._check_cancel(cancel)
-            api = self.core.start(util.runtime_config_path())
-        self.api = api
-        self.phase = ""
-        self.selected_proxy = info.main_group and api.group_now(info.main_group) or ""
-        self.started_at = time.time()
-        self._set_state("connected")
-        host = util.local_ip() if self.settings.get("allow_lan", False) else util.LOCAL_HOST
-        self.log(f"Подключён профиль «{profile.name}»; прокси SOCKS5/HTTP {host}:{self.settings.get('mixed_port')}", "app")
+            if vpn:
+                api = self.core.start_vpn(info.vpn_request)
+                info.vpn_request = None
+            else:
+                api = self.core.start(util.runtime_config_path())
+            self._check_cancel(cancel)
+            self.selected_proxy = info.main_group and api.group_now(info.main_group) or ""
+            self._check_cancel(cancel)
+            self.runtime_info = info
+            self.api = api
+            self.started_at = time.time()
+            self._set_state("connected")
+        if vpn:
+            self.log(f"VPN подключён через «{self.selected_proxy}». Адаптер AstralVPN.")
+        else:
+            host = util.local_ip() if self.settings.get("allow_lan", False) else util.LOCAL_HOST
+            self.log(f"Подключён профиль «{profile.name}». Прокси SOCKS5/HTTP {host}:{self.settings.get('mixed_port')}")
+
+    def check_vpn(self) -> None:
+        if self.state == "connected" and self.core.vpn and not self.core.is_running():
+            self._stop_runtime()
+            message = "Соединение VPN прервано. Проверьте сеть и подключитесь снова."
+            self.log(message)
+            self._set_state("error", error=message)
+
+    def remember_server(self, name: str) -> None:
+        servers = dict(self.settings.get("vpn_servers", {}))
+        servers[self.active_id] = name
+        self.settings.set("vpn_servers", servers)
+        self.settings.save()
 
     def _connect_vk(self, profile: Profile, cancel: threading.Event) -> None:
         cookies = str(self.settings.get("vk_cookies", "") or "").strip()
@@ -289,22 +317,8 @@ class Controller(QObject):
             raise vk.VkError("Таймаут звонка: джойнер не подключился к VK за 40 секунд")
         self._check_cancel(cancel)
 
-        self.phase = "Запускаю ядро…"
-        self.stateChanged.emit()
         info = runtime_config.write_runtime_config(Path(profile.path), "vk", self.settings)
-        self.runtime_info = info
-        with self._op_lock:
-            self._check_cancel(cancel)
-            api = self.core.start(util.runtime_config_path())
-        self.api = api
-        self.phase = ""
-        self.started_at = time.time()
-        self._set_state("connected")
-        host = util.local_ip() if self.settings.get("allow_lan", False) else util.LOCAL_HOST
-        self.log(
-            f"VK-туннель подключён; прокси SOCKS5/HTTP {host}:{self.settings.get('mixed_port')}",
-            "app",
-        )
+        self._start_core(profile, info, cancel)
 
     # ------------------------------------------------------------------ #
     # Сигналы джойнера
@@ -425,10 +439,14 @@ class Controller(QObject):
         def work() -> dict[str, int]:
             results: dict[str, int] = {}
             for name in names:
+                if self.api is not api:
+                    break
                 results[name] = api.delay(name)
             return results
 
         def done(results: dict[str, int]) -> None:
+            if self.api is not api:
+                return
             self.selected_proxy = api.group_now(group) if group else ""
             self.probeFinished.emit(results)
             self.proxiesUpdated.emit()
@@ -450,6 +468,10 @@ class Controller(QObject):
             return name
 
         def done(selected: str) -> None:
+            if self.api is not api:
+                return
+            if isinstance(api, VpnSession):
+                self.remember_server(selected)
             self.selected_proxy = selected
             self.proxiesUpdated.emit()
             self.log(f"Выбран сервер: {selected}", "app")
@@ -464,7 +486,7 @@ class Controller(QObject):
     # ------------------------------------------------------------------ #
     def apply_settings(self) -> None:
         self.settings.save()
-        if self.state == "connected":
+        if self.state == "connected" and not self.settings.get("vpn"):
             profile_id = self.active_id
             self.disconnect()
             # подключение перезапустится после остановки

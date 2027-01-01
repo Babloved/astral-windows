@@ -46,6 +46,7 @@ _GROUP_TYPES = {"select", "url-test", "fallback", "load-balance", "relay", "dire
 @dataclass
 class RuntimeInfo:
     main_group: str | None = None
+    vpn_request: dict | None = field(default=None, repr=False)
     groups: list[dict[str, Any]] = field(default_factory=list)
     proxies: list[dict[str, Any]] = field(default_factory=list)
 
@@ -190,6 +191,40 @@ def _groups_info(data: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
+VPN_TYPES = frozenset("ss ssr vmess vless trojan hysteria hysteria2 tuic wireguard socks5 http anytls snell".split())
+VPN_GROUP = "ASTRAL-VPN"
+
+
+def vpn_nodes(profile_yaml: str) -> list[dict]:
+    data = yaml.safe_load(profile_yaml)
+    nodes = data.get("proxies") if isinstance(data, dict) else None
+    if not isinstance(nodes, list):
+        return []
+    return [p for p in nodes if isinstance(p, dict) and isinstance(p.get("name"), str)
+            and p["name"].upper() not in ("", "DIRECT", "GLOBAL", "PASS", "REJECT", "REJECT-DROP",
+                                          "COMPATIBLE", VPN_GROUP)
+            and str(p.get("type")) in VPN_TYPES]
+
+
+def vpn_info(profile_yaml: str, kind: str, settings) -> RuntimeInfo:
+    try:
+        nodes = vpn_nodes(profile_yaml)
+    except yaml.YAMLError as exc:
+        raise ValueError("Повреждён профиль VPN") from exc
+    if not nodes:
+        raise ValueError("VPN требует профиль с поддерживаемыми серверами в разделе proxies")
+    selected = settings.get("vpn_servers", {}).get(settings.get("active_profile"))
+    nodes.sort(key=lambda p: p["name"] != selected)
+    names = [p["name"] for p in nodes]
+    if len(set(names)) != len(names):
+        raise ValueError("Имена серверов VPN должны быть уникальными")
+    return RuntimeInfo(
+        main_group=VPN_GROUP,
+        groups=[{"name": VPN_GROUP, "type": "select", "proxies": names}],
+        vpn_request={"proxies": nodes, "vk": kind == "vk"},
+    )
+
+
 def build_runtime_config(
     profile_yaml: str, kind: str, settings
 ) -> tuple[dict[str, Any], RuntimeInfo]:
@@ -250,6 +285,8 @@ def build_runtime_config(
 
 def write_runtime_config(profile_path: Path, kind: str, settings) -> RuntimeInfo:
     text = Path(profile_path).read_text(encoding="utf-8", errors="replace")
+    if settings.get("vpn"):
+        return vpn_info(text, kind, settings)
     data, info = build_runtime_config(text, kind, settings)
     runtime = util.runtime_config_path()
     body = yaml.safe_dump(

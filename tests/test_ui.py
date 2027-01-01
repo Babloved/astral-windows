@@ -100,6 +100,28 @@ class InterfaceTest(unittest.TestCase):
         self.assertFalse(settings.get("auto_update"))
         self.assertIn("Глобальный", w.mode_button.text())
 
+    def test_vpn(self):
+        w = self.window
+        self.controller.store.add_text("proxies:\n - {name: a, type: socks5, server: localhost, port: 1}"
+                                       "\n - {name: b, type: http, server: localhost, port: 2}\nrules: []", "VPN")
+        self.controller.profilesChanged.emit()
+        w.transport.button(1).click()
+        self.assertTrue(Settings().get("vpn"))
+        self.assertTrue(w.endpoint.isHidden())
+        self.assertFalse(w.proxy_settings.isEnabled())
+        self.assertIn("VPN", w.power.text())
+        w.server_combo.activated.emit(1)
+        w._on_state()
+        self.assertEqual(w.server_combo.currentData(), "b")
+        self.controller._set_state("connecting")
+        self.assertFalse(w.transport.button(0).isEnabled())
+        self.controller._set_state("connected")
+        self.assertIn("VPN", w.status_sub.text())
+        self.controller._set_state("idle")
+        w.transport.button(0).click()
+        self.assertFalse(Settings().get("vpn"))
+        self.assertTrue(w.proxy_settings.isEnabled())
+
     def test_status(self):
         w = self.window
         self.controller._set_state("connecting")

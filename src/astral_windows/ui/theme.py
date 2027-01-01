@@ -57,6 +57,8 @@ QPushButton#nav:hover, QPushButton#version:hover {{ background: #182135; color: 
 QPushButton#nav:checked {{ background: #1b2c52; color: #b4cfff; border-color: #273f70; font-weight: 600; }}
 QPushButton#version {{ font-size: 13px; padding: 7px 13px; }}
 QPushButton#mode {{ font-size: 13px; background: transparent; border: none; color: #bdcbe5; padding: 8px; }}
+QPushButton#transport {{ min-width: 63px; padding: 7px 12px; font-size: 14px; }}
+QPushButton#transport:checked {{ background: #234487; color: #edf4ff; border-color: #537ede; }}
 QPushButton#mode:hover {{ background: #192439; }}
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {{
     background: #0d1424; border: 1px solid #2a3751; border-radius: 10px;

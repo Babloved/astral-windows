@@ -34,6 +34,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .. import APP_NAME, __version__, autostart, util
+from ..runtime_config import vpn_info
 from ..profiles import VK_PROFILE_ID, Profile
 from ..settings import clamp_port
 from . import theme
@@ -91,6 +92,7 @@ class MainWindow(QMainWindow):
 
         self._clock = QTimer(self)
         self._clock.setInterval(1000)
+        self._clock.timeout.connect(self.c.check_vpn)
         self._clock.timeout.connect(self._tick)
         self._clock.start()
 
@@ -199,10 +201,16 @@ class MainWindow(QMainWindow):
         heading = QHBoxLayout()
         heading.addWidget(label("Подключение", "h1"))
         heading.addStretch()
-        self.mode_button = action("", "routes", "mode")
-        self.mode_button.setToolTip("Изменить режим в настройках")
-        self.mode_button.clicked.connect(lambda: self._show_page(3))
-        heading.addWidget(self.mode_button)
+        self.transport = QButtonGroup(self)
+        heading.setSpacing(5)
+        for i, name in enumerate(("Прокси", "VPN")):
+            button = QPushButton(name)
+            button.setCheckable(True)
+            button.setObjectName("transport")
+            button.setCursor(Qt.PointingHandCursor)
+            self.transport.addButton(button, i)
+            heading.addWidget(button)
+        self.transport.buttonClicked[int].connect(self._change_transport)
         box.addLayout(heading)
 
         self.sky = Sky()
@@ -264,7 +272,7 @@ class MainWindow(QMainWindow):
         self.probe_label.hide()
         box.addWidget(route)
 
-        endpoint = Card()
+        self.endpoint = endpoint = Card()
         heading = QHBoxLayout()
         mark = QLabel()
         mark.setPixmap(icon("globe", "#85aaff").pixmap(22, 22))
@@ -272,6 +280,10 @@ class MainWindow(QMainWindow):
         self.endpoint_title = label("Локальный прокси", "h2")
         heading.addWidget(self.endpoint_title)
         heading.addStretch()
+        self.mode_button = action("", "routes", "mode")
+        self.mode_button.setToolTip("Изменить правила прокси в настройках")
+        self.mode_button.clicked.connect(lambda: self._show_page(3))
+        heading.addWidget(self.mode_button)
         self.scope = label("", "scope")
         heading.addWidget(self.scope)
         endpoint.layout.addLayout(heading)
@@ -291,6 +303,21 @@ class MainWindow(QMainWindow):
         self.endpoint_hint = label("", "small", True)
         endpoint.layout.addWidget(self.endpoint_hint)
         box.addWidget(endpoint)
+        self.vpn_card = Card()
+        heading = QHBoxLayout()
+        mark = QLabel()
+        mark.setPixmap(icon("globe", "#85aaff").pixmap(22, 22))
+        heading.addWidget(mark)
+        heading.addWidget(label("VPN для всего ПК", "h2"))
+        heading.addStretch()
+        heading.addWidget(label("TUN  ·  Wintun", "scope"))
+        self.vpn_card.layout.addLayout(heading)
+        self.vpn_hint = label("", "small", True)
+        self.vpn_card.layout.addWidget(self.vpn_hint)
+        self.vpn_card.layout.addWidget(label(
+            "Исключения прокси отключены. Если сервер не поддерживает UDP, этот трафик блокируется.",
+            "small", True))
+        box.addWidget(self.vpn_card)
         box.addStretch(1)
         return page
 
@@ -390,7 +417,11 @@ class MainWindow(QMainWindow):
         page.layout().insertLayout(0, header)
 
         card = Card()
-        card.layout.addWidget(label("Сеть и маршрутизация", "h2"))
+        card.layout.addWidget(label("Настройки прокси", "h2"))
+        self.proxy_settings = card
+        self.vpn_notice = label("В режиме VPN весь интернет-трафик идёт через выбранный сервер. "
+                                "Для настройки прокси смените режим на главной.", "small", True)
+        box.addWidget(self.vpn_notice)
         form = QFormLayout()
         form.setHorizontalSpacing(30)
         form.setVerticalSpacing(10)
@@ -576,6 +607,14 @@ class MainWindow(QMainWindow):
     # ================================================================== #
     # Обновление состояния
     # ================================================================== #
+    def _change_transport(self, index: int) -> None:
+        if self.c.state in ("idle", "error"):
+            self.c.settings.set("vpn", bool(index))
+            self.c.settings.save()
+            if self.c.state == "error":
+                self.c._set_state("idle")
+        self._on_state()
+
     def _on_state(self) -> None:
         state = self.c.state
         port = self.c.settings.get("mixed_port")
@@ -583,6 +622,20 @@ class MainWindow(QMainWindow):
         busy = state in ("connecting", "disconnecting")
         profile = self.c.store.get(self.c.active_id)
         self.sky.set_online(online)
+        vpn = bool(self.c.settings.get("vpn"))
+        self.transport.button(int(vpn)).setChecked(True)
+        for button in self.transport.buttons():
+            button.setEnabled(not busy and not online)
+            button.setToolTip("Для смены режима отключитесь" if busy or online else "")
+        self.endpoint.setVisible(not vpn)
+        self.vpn_card.setVisible(vpn)
+        self.proxy_settings.setEnabled(not vpn)
+        self.vpn_notice.setVisible(vpn)
+        self.vpn_hint.setText(
+            "Интернет-трафик всех приложений проходит через адаптер AstralVPN. "
+            "После отключения Windows вернётся к обычному соединению." if online else
+            "Выберите сервер и подтвердите запрос Windows на права администратора. "
+            "Настраивать прокси в приложениях не нужно.")
         self.mode_button.setText("  " + ("По правилам" if self.c.settings.get("mode") == "rule" else "Глобальный режим"))
         title, subtitle, text = {
             "idle": ("Отключено", "Прокси готов к запуску" if profile else "Добавьте профиль, чтобы начать",
@@ -592,6 +645,13 @@ class MainWindow(QMainWindow):
             "disconnecting": ("Отключение", "Останавливаем прокси…", "Отключение…"),
             "error": ("Ошибка", "Не удалось подключиться", "Повторить" if profile else "Добавить профиль"),
         }[state]
+        if vpn:
+            if state == "idle" and profile:
+                subtitle, text = "Для всех приложений Windows", "Подключить VPN"
+            elif state == "connected":
+                subtitle = self.c.phase or "VPN для всех приложений"
+            elif state == "disconnecting":
+                subtitle = "Отключаем VPN…"
         self.status_title.setText(title)
         self.status_sub.setText(subtitle)
         self.error_info.setVisible(state == "error")
@@ -671,8 +731,16 @@ class MainWindow(QMainWindow):
         self.server_combo.blockSignals(True)
         self.server_combo.clear()
         enabled = self.c.state == "connected" and info is not None and bool(info.main_group)
-        self.server_combo.setEnabled(enabled)
         self.probe_btn.setEnabled(enabled)
+        if self.c.settings.get("vpn") and self.c.state in ("idle", "error"):
+            profile = self.c.store.get(self.c.active_id)
+            if profile and profile.kind != "vk":
+                try:
+                    info = vpn_info(Path(profile.path).read_text("utf-8"), profile.kind, self.c.settings)
+                    enabled = True
+                except (ValueError, OSError):
+                    pass
+        self.server_combo.setEnabled(enabled)
         if enabled and info is not None:
             group = next((g for g in info.groups if g.get("name") == info.main_group), None)
             members = group.get("proxies", []) if group else []
@@ -713,6 +781,10 @@ class MainWindow(QMainWindow):
     def _on_server_chosen(self, index: int) -> None:
         name = self.server_combo.itemData(index)
         if name:
+            if self.c.settings.get("vpn") and self.c.state in ("idle", "error"):
+                self.c.remember_server(str(name))
+                self.server_combo.setToolTip(str(name))
+                return
             self.probe_label.show()
             self.probe_label.setText("Выбираю сервер…")
             QTimer.singleShot(8000, self._server_updated)
@@ -1032,8 +1104,7 @@ class MainWindow(QMainWindow):
     # ================================================================== #
     # Настройки
     # ================================================================== #
-    def _load_settings_into_form(self) -> None:
-        s = self.c.settings
+    def _load_proxy_settings(self, s) -> None:
         self.mixed_spin.setValue(clamp_port(s.get("mixed_port"), util.DEFAULT_MIXED_PORT))
         self.controller_spin.setValue(
             clamp_port(s.get("controller_port"), util.DEFAULT_CONTROLLER_PORT)
@@ -1045,10 +1116,14 @@ class MainWindow(QMainWindow):
         self.exclude_edit.setText(str(s.get("exclude_patterns", "")))
         self.exclude_edit.setCursorPosition(0)
         self.geoip_check.setChecked(bool(s.get("geoip_enabled", True)))
+        self.allow_lan_check.setChecked(bool(s.get("allow_lan", False)))
+
+    def _load_settings_into_form(self) -> None:
+        s = self.c.settings
+        self._load_proxy_settings(s)
         self.tray_check.setChecked(bool(s.get("minimize_to_tray", True)))
         self.autostart_check.setChecked(autostart.is_enabled())
         self.auto_connect_check.setChecked(bool(s.get("auto_connect", False)))
-        self.allow_lan_check.setChecked(bool(s.get("allow_lan", False)))
         self.vk_manual_check.setChecked(bool(s.get("vk_use_manual_link", False)))
         self.vk_manual_edit.setText(str(s.get("vk_manual_link", "") or ""))
         self._show_manual_link(self.vk_manual_check.isChecked())
@@ -1061,6 +1136,10 @@ class MainWindow(QMainWindow):
         s = self.c.settings
         mixed = clamp_port(self.mixed_spin.value(), util.DEFAULT_MIXED_PORT)
         controller = clamp_port(self.controller_spin.value(), util.DEFAULT_CONTROLLER_PORT)
+        if s.get("vpn"):
+            self._load_proxy_settings(s)
+            mixed = self.mixed_spin.value()
+            controller = self.controller_spin.value()
         if mixed == controller:
             QMessageBox.warning(
                 self, "Астрал", "Порты локального прокси и API управления должны различаться."
@@ -1102,7 +1181,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(1700, lambda: self.settings_save_btn.setText(" Сохранить"))
         self._append_log("app", "Настройки сохранены")
         self._on_state()
-        if self.c.state == "connected":
+        if self.c.state == "connected" and not s.get("vpn"):
             self._append_log("app", "Перезапускаю ядро с новыми настройками…")
             self.c.apply_settings()
 

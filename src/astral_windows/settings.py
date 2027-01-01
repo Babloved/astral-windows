@@ -12,6 +12,8 @@ from . import protection, util
 DEFAULTS: dict[str, Any] = {
     "mixed_port": util.DEFAULT_MIXED_PORT,
     "controller_port": util.DEFAULT_CONTROLLER_PORT,
+    "vpn": False,
+    "vpn_servers": {},
     "mode": "rule",
     "log_level": "info",
     "exclude_patterns": util.DEFAULT_EXCLUDE_PATTERNS,
