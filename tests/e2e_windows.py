@@ -85,7 +85,9 @@ def main():
     children = []
     with tempfile.TemporaryDirectory(prefix="Астрал тест ", dir=ROOT / "build") as tmp:
         current = Path(tmp) / updates.ASSET
-        shutil.copyfile(ROOT / "dist" / updates.ASSET, current)
+        new_build = ROOT / "dist" / updates.ASSET
+        previous = Path(sys.argv[1]) if len(sys.argv) > 1 else new_build
+        shutil.copyfile(previous, current)
         portable = Path(tmp) / "AstralData"
         shutil.copytree(HOME, portable)
         lock = portable / "config" / "astral.lock"
@@ -102,7 +104,7 @@ def main():
             assert ready() == pid
             print("Single instance OK", flush=True)
             staged = current.with_suffix(".tmp")
-            shutil.copyfile(current, staged)
+            shutil.copyfile(new_build, staged)
             release = updates.Release("test", "", staged.stat().st_size, hashlib.sha256(staged.read_bytes()).hexdigest())
             with patch.object(subprocess, "Popen", start):
                 updates.restart(current, staged, release)
@@ -110,6 +112,7 @@ def main():
             assert first.wait(timeout=30) == 0
             new_pid = until(ready)
             assert new_pid != pid
+            assert hashlib.sha256(current.read_bytes()).hexdigest() == release.sha256
             exercise()
             close_test_window(new_pid)
             assert children[-1].wait(timeout=30) == 0

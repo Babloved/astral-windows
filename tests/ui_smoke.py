@@ -1,4 +1,4 @@
-"""Smoke-тест GUI без дисплея (QT_QPA_PLATFORM=offscreen).
+"""Снимки интерфейса со шрифтами Windows без показа окна.
 
 Запуск:  python tests/ui_smoke.py [папка_для_скриншотов]
 """
@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +19,7 @@ HOME = tempfile.mkdtemp(prefix="astral-ui-")
 os.environ["ASTRAL_HOME"] = HOME
 
 from PyQt5.QtCore import Qt, QTimer  # noqa: E402
-from PyQt5.QtWidgets import QApplication  # noqa: E402
+from PyQt5.QtWidgets import QApplication, QScrollArea  # noqa: E402
 
 from astral_windows import util  # noqa: E402
 from astral_windows.controller import Controller  # noqa: E402
@@ -48,7 +49,7 @@ def main() -> int:
     controller = Controller(settings, store)
     window = MainWindow(controller)
     window.setAttribute(Qt.WA_DontShowOnScreen)
-    window.resize(1060, 800)
+    window.resize(1060, 710)
     window.show()
     app.processEvents()
 
@@ -59,6 +60,25 @@ def main() -> int:
         app.processEvents()
         window.grab().save(str(out_dir / f"windows-{name}.png"))
 
+    window.resize(760, 550)
+    for index, name in enumerate(pages):
+        window.nav_group.button(index).click()
+        app.processEvents()
+        app.processEvents()
+        for scroll in window.pages[index].findChildren(QScrollArea):
+            assert not scroll.horizontalScrollBar().maximum(), (name, scroll.horizontalScrollBar().maximum())
+        window.grab().save(str(out_dir / f"windows-small-{name}.png"))
+    window._show_page(0)
+    controller.started_at = time.time() - 318
+    controller._set_state("connected")
+    app.processEvents()
+    window.grab().save(str(out_dir / "windows-online.png"))
+    for profile in list(store.all()):
+        store.delete(profile.id)
+    controller._set_state("idle")
+    window.resize(1060, 710)
+    app.processEvents()
+    window.grab().save(str(out_dir / "windows-first-run.png"))
     print("screenshots saved to", out_dir)
     QTimer.singleShot(50, app.quit)
     app.exec_()

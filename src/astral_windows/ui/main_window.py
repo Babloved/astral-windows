@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 import time
 from pathlib import Path
 
@@ -11,8 +12,7 @@ from PyQt5.QtWidgets import (
     QAction,
     QApplication,
     QButtonGroup,
-    QCheckBox,
-    QComboBox,
+    QSizePolicy,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -34,11 +34,12 @@ from PyQt5.QtWidgets import (
 )
 
 from .. import APP_NAME, __version__, autostart, util
-from ..profiles import VK_PROFILE_ID, VK_PROFILE_NAME, Profile
+from ..profiles import VK_PROFILE_ID, Profile
 from ..settings import clamp_port
 from . import theme
 from .update_panel import UpdatePanel
-from .widgets import Card, Chip, PowerButton, StatusPill
+from .widgets import Card, Select, Switch, action, divider, icon, label
+from .sky import Sky
 
 
 def make_icon() -> QIcon:
@@ -67,7 +68,7 @@ def make_icon() -> QIcon:
 
 
 class MainWindow(QMainWindow):
-    NAV_TITLES = ("Главная", "Профили", "VK-туннель", "Настройки", "Логи")
+    NAV_TITLES = ("Главная", "Профили", "VK-туннель", "Настройки", "Журнал")
 
     def __init__(self, controller) -> None:
         super().__init__()
@@ -79,15 +80,13 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.setWindowIcon(make_icon())
-        self.resize(1000, 760)
-        self.setMinimumSize(780, 500)
+        self.resize(1060, 710)
+        self.setMinimumSize(760, 500)
 
         self._build_ui()
         self._build_tray()
         self._wire()
         self._load_settings_into_form()
-        self._rebuild_profiles()
-        self._refresh_vk_labels()
         self._on_state()
 
         self._clock = QTimer(self)
@@ -101,28 +100,44 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
-        root = QVBoxLayout(central)
+        root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-
-        # верхняя панель
-        topbar = QWidget()
-        topbar.setObjectName("topbar")
-        topbar.setStyleSheet(
-            f"QWidget#topbar {{ background: {theme.BG2}; border-bottom: 1px solid {theme.BORDER}; }}"
-        )
-        top_layout = QHBoxLayout(topbar)
-        top_layout.setContentsMargins(24, 12, 24, 12)
-        logo = QLabel("✦  Астрал")
-        logo.setObjectName("h2")
-        top_layout.addWidget(logo)
-        version_label = QLabel(f"Windows · v{__version__}")
-        version_label.setObjectName("small")
-        top_layout.addWidget(version_label)
-        top_layout.addStretch(1)
-        self.top_pill = StatusPill("прокси выключен")
-        top_layout.addWidget(self.top_pill)
-        root.addWidget(topbar)
+        self.rail = QWidget()
+        self.rail.setObjectName("rail")
+        root.addWidget(self.rail)
+        nav = QVBoxLayout(self.rail)
+        nav.setSpacing(6)
+        nav.setContentsMargins(15, 25, 15, 20)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(9, 0, 0, 0)
+        brand.setSpacing(11)
+        mark = QLabel()
+        mark.setPixmap(self.windowIcon().pixmap(40, 40))
+        brand.addWidget(mark)
+        brand.addWidget(label(APP_NAME, "brand"), 1)
+        nav.addLayout(brand)
+        nav.addSpacing(27)
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        for index, glyph in enumerate(("home", "layers", "video", "settings", "log")):
+            if index == 3:
+                nav.addSpacing(10)
+                nav.addWidget(divider())
+                nav.addSpacing(10)
+            button = action("  " + self.NAV_TITLES[index], glyph, "nav")
+            button.setIconSize(QSize(21, 21))
+            button.setCheckable(True)
+            self.nav_group.addButton(button, index)
+            nav.addWidget(button)
+            button.clicked.connect(lambda _checked=False, i=index: self._show_page(i))
+        nav.addStretch(1)
+        self.version_button = action(f"  Версия {__version__}", "download", "version")
+        self.version_button.setToolTip("Перейти к обновлениям")
+        self.version_button.clicked.connect(self._open_updates)
+        nav.addWidget(self.version_button)
+        self.nav_group.button(0).setChecked(True)
+        self.rail.setFixedWidth(212)
 
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
@@ -136,27 +151,15 @@ class MainWindow(QMainWindow):
         for page in self.pages:
             self.stack.addWidget(page)
 
-        # нижняя навигация
-        nav = QWidget()
-        nav.setObjectName("navBar")
-        nav.setStyleSheet(
-            f"QWidget#navBar {{ background: {theme.BG2}; border-top: 1px solid {theme.BORDER}; }}"
-        )
-        nav_layout = QHBoxLayout(nav)
-        nav_layout.setContentsMargins(10, 2, 10, 2)
-        nav_layout.setSpacing(2)
-        self.nav_group = QButtonGroup(self)
-        self.nav_group.setExclusive(True)
-        for index, title in enumerate(self.NAV_TITLES):
-            button = QPushButton(title)
-            button.setObjectName("nav")
-            button.setCheckable(True)
-            button.setCursor(Qt.PointingHandCursor)
-            self.nav_group.addButton(button, index)
-            nav_layout.addWidget(button, 1)
-            button.clicked.connect(lambda _checked=False, i=index: self._show_page(i))
-        root.addWidget(nav)
-        self.nav_group.button(0).setChecked(True)
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "rail"):
+            self.rail.setFixedWidth(180 if self.width() < 920 else 212)
+
+    def _open_updates(self):
+        self._show_page(3)
+        scroll = self.pages[3].findChild(QScrollArea)
+        QTimer.singleShot(0, lambda: scroll.ensureWidgetVisible(self.updates, 0, 16))
 
     def _show_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
@@ -178,15 +181,13 @@ class MainWindow(QMainWindow):
         holder = QWidget()
         holder.setObjectName("page")
         inner = QHBoxLayout(holder)
-        inner.setContentsMargins(24, 20, 24, 20)
+        inner.setContentsMargins(29, 25, 29, 25)
         content = QWidget()
-        content.setMaximumWidth(820)
+        content.setMaximumWidth(990)
         box = QVBoxLayout(content)
         box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(12)
-        inner.addStretch(1)
-        inner.addWidget(content, 12)
-        inner.addStretch(1)
+        box.setSpacing(18)
+        inner.addWidget(content)
         scroll.setWidget(holder)
         outer.addWidget(scroll)
         return page, box
@@ -195,93 +196,104 @@ class MainWindow(QMainWindow):
     def _build_home_page(self) -> QWidget:
         page, box = self._scroll_page()
 
-        self.power = PowerButton(size=186)
-        box.addWidget(self.power, 0, Qt.AlignHCenter)
+        heading = QHBoxLayout()
+        heading.addWidget(label("Подключение", "h1"))
+        heading.addStretch()
+        self.mode_button = action("", "routes", "mode")
+        self.mode_button.setToolTip("Изменить режим в настройках")
+        self.mode_button.clicked.connect(lambda: self._show_page(3))
+        heading.addWidget(self.mode_button)
+        box.addLayout(heading)
 
-        self.status_title = QLabel("Отключено")
-        self.status_title.setObjectName("statusTitle")
-        self.status_title.setAlignment(Qt.AlignCenter)
-        box.addWidget(self.status_title)
+        self.sky = Sky()
+        hero = QVBoxLayout(self.sky)
+        hero.setContentsMargins(32, 24, 12, 24)
+        hero.setSpacing(8)
+        hero.addStretch()
+        duration = QHBoxLayout()
+        clock = QLabel()
+        clock.setPixmap(icon("time").pixmap(16, 16))
+        duration.addWidget(clock)
+        self.timer_label = label("00:00:00", "timer")
+        duration.addWidget(self.timer_label)
+        duration.addStretch()
+        hero.addLayout(duration)
+        self.status_title = label("", "statusTitle")
+        hero.addWidget(self.status_title)
+        self.status_sub = label("", "sub", True)
+        hero.addWidget(self.status_sub)
+        hero.addSpacing(13)
+        self.power = action("Подключить", "power", "connect")
+        self.power.setIconSize(QSize(20, 20))
+        hero.addWidget(self.power, 0, Qt.AlignLeft)
+        hero.addStretch()
+        box.addWidget(self.sky)
+        self.error_info = label("", "error", True)
+        self.error_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.error_info.setStyleSheet(f"color: {theme.RED};")
+        box.addWidget(self.error_info)
 
-        self.status_sub = QLabel("Выберите профиль и нажмите на кнопку")
-        self.status_sub.setObjectName("muted")
-        self.status_sub.setAlignment(Qt.AlignCenter)
-        self.status_sub.setWordWrap(True)
-        box.addWidget(self.status_sub)
+        route = Card()
+        self.profile_combo = Select()
+        self.server_combo = Select()
+        self.add_home_btn = action("Добавить", "plus")
+        self.add_home_btn.setToolTip("Добавить профиль")
+        self.probe_btn = action("Проверить", "pulse")
+        for glyph, title, select, button in (
+            ("layers", "Профиль", self.profile_combo, self.add_home_btn),
+            ("server", "Сервер", self.server_combo, self.probe_btn),
+        ):
+            if glyph == "server":
+                route.layout.addWidget(divider())
+            row = QHBoxLayout()
+            row.setSpacing(13)
+            mark = QLabel()
+            mark.setPixmap(icon(glyph, "#85aaff").pixmap(22, 22))
+            row.addWidget(mark)
+            caption = label(title)
+            caption.setFixedWidth(82)
+            row.addWidget(caption)
+            select.setAccessibleName(title)
+            select.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            row.addWidget(select, 1)
+            button.setFixedWidth(139)
+            row.addWidget(button)
+            route.layout.addLayout(row)
+        self.probe_label = label("", "small", True)
+        route.layout.addWidget(self.probe_label)
+        self.probe_label.hide()
+        box.addWidget(route)
 
-        self.timer_label = QLabel("")
-        self.timer_label.setObjectName("timer")
-        self.timer_label.setAlignment(Qt.AlignCenter)
-        box.addWidget(self.timer_label)
+        endpoint = Card()
+        heading = QHBoxLayout()
+        mark = QLabel()
+        mark.setPixmap(icon("globe", "#85aaff").pixmap(22, 22))
+        heading.addWidget(mark)
+        self.endpoint_title = label("Локальный прокси", "h2")
+        heading.addWidget(self.endpoint_title)
+        heading.addStretch()
+        self.scope = label("", "scope")
+        heading.addWidget(self.scope)
+        endpoint.layout.addLayout(heading)
 
-        # выбор сервера
-        server_card = Card()
-        server_row = QHBoxLayout()
-        server_row.setSpacing(8)
-        server_label = QLabel("Сервер:")
-        server_label.setObjectName("muted")
-        server_row.addWidget(server_label)
-        self.server_combo = QComboBox()
-        self.server_combo.setMinimumWidth(220)
-        server_row.addWidget(self.server_combo, 1)
-        self.probe_btn = QPushButton("Проверить")
-        server_row.addWidget(self.probe_btn)
-        server_card.layout.addLayout(server_row)
-        self.probe_label = QLabel("")
-        self.probe_label.setObjectName("small")
-        self.probe_label.setWordWrap(True)
-        server_card.layout.addWidget(self.probe_label)
-        box.addWidget(server_card)
-
-        # адрес локального прокси
-        endpoint_card = Card()
-        self.endpoint_title = QLabel("Локальный прокси (только этот ПК)")
-        self.endpoint_title.setObjectName("small")
-        endpoint_card.layout.addWidget(self.endpoint_title)
-        endpoint_row = QHBoxLayout()
-        self.endpoint_label = QLabel("")
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.endpoint_label = label("", "endpoint")
         self.endpoint_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        endpoint_font = QFont(self.endpoint_label.font())
-        endpoint_font.setBold(True)
-        endpoint_font.setPointSize(max(11, endpoint_font.pointSize() + 1))
-        self.endpoint_label.setFont(endpoint_font)
-        endpoint_row.addWidget(self.endpoint_label, 1)
-        self.copy_btn = QPushButton("Копировать")
-        endpoint_row.addWidget(self.copy_btn)
-        endpoint_card.layout.addLayout(endpoint_row)
-        self.endpoint_hint = QLabel(
-            "Укажите этот SOCKS5/HTTP-прокси в браузере или системных настройках сети. "
-            "Доступ из локальной сети отключён: прокси слушает только 127.0.0.1."
-        )
-        self.endpoint_hint.setObjectName("small")
-        self.endpoint_hint.setWordWrap(True)
-        endpoint_card.layout.addWidget(self.endpoint_hint)
-        box.addWidget(endpoint_card)
-
+        row.addWidget(self.endpoint_label)
+        for name in ("HTTP", "SOCKS5"):
+            row.addWidget(label(name, "pill"), 0, Qt.AlignVCenter)
+        row.addStretch()
+        self.copy_btn = action("Копировать", "copy")
+        self.copy_btn.setFixedWidth(139)
+        row.addWidget(self.copy_btn)
+        endpoint.layout.addLayout(row)
+        self.endpoint_hint = label("", "small", True)
+        endpoint.layout.addWidget(self.endpoint_hint)
+        box.addWidget(endpoint)
         box.addStretch(1)
-
-        # чипы профилей
-        chips_row = QHBoxLayout()
-        chips_row.setSpacing(8)
-        self.chips_widget = QWidget()
-        self.chips_widget.setObjectName("page")
-        self.chips_layout = QHBoxLayout(self.chips_widget)
-        self.chips_layout.setContentsMargins(0, 0, 0, 0)
-        self.chips_layout.setSpacing(8)
-        chips_scroll = QScrollArea()
-        chips_scroll.setWidgetResizable(True)
-        chips_scroll.setFrameShape(QFrame.NoFrame)
-        chips_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        chips_scroll.setFixedHeight(50)
-        chips_scroll.setWidget(self.chips_widget)
-        chips_row.addWidget(chips_scroll, 1)
-        self.add_chip_btn = Chip("＋ Профиль")
-        self.add_chip_btn.setCheckable(False)
-        chips_row.addWidget(self.add_chip_btn, 0, Qt.AlignRight)
-        box.addLayout(chips_row)
         return page
 
-    # ------------------------------------------------------------------ #
     def _build_profiles_page(self) -> QWidget:
         page, box = self._scroll_page()
         header = QHBoxLayout()
@@ -289,17 +301,10 @@ class MainWindow(QMainWindow):
         title.setObjectName("h1")
         header.addWidget(title)
         header.addStretch(1)
-        self.add_profile_btn = QPushButton("Добавить")
-        self.add_profile_btn.setObjectName("primary")
+        self.add_profile_btn = action("Добавить", "plus", "primary")
         header.addWidget(self.add_profile_btn)
         box.addLayout(header)
-        info = QLabel(
-            "Подписка (3x-ui: /sub или /clash) конвертируется в Clash YAML с RU-правилами. "
-            "Можно добавить готовый YAML-файл. Профиль VK-туннеля создаётся автоматически."
-        )
-        info.setObjectName("small")
-        info.setWordWrap(True)
-        box.addWidget(info)
+        box.addWidget(label("Добавьте ссылку на подписку, файл Clash или профиль VK.", "muted", True))
         self.profiles_box = QVBoxLayout()
         self.profiles_box.setSpacing(10)
         box.addLayout(self.profiles_box)
@@ -312,15 +317,7 @@ class MainWindow(QMainWindow):
         title = QLabel("VK-туннель")
         title.setObjectName("h1")
         box.addWidget(title)
-        intro = QLabel(
-            "Трафик идёт через звонок VK. Нужен аккаунт VK, подписанный на сообщество lazar. "
-            "После ввода cookies и подключения приложение запросит у бота "
-            "ссылку на звонок (/connect), поднимет соединение и включит локальный прокси."
-        )
-        intro.setObjectName("small")
-        intro.setWordWrap(True)
-        box.addWidget(intro)
-
+        box.addWidget(label("Трафик прокси будет проходить через звонок VK.", "muted", True))
         cookies_card = Card()
         ctitle = QLabel("Аккаунт VK")
         ctitle.setObjectName("h2")
@@ -330,8 +327,8 @@ class MainWindow(QMainWindow):
         cookies_card.layout.addWidget(self.vk_cookies_label)
         row1 = QHBoxLayout()
         row1.setSpacing(8)
-        self.vk_open_btn = QPushButton("Открыть VK")
-        self.vk_paste_btn = QPushButton("Вставить cookies…")
+        self.vk_open_btn = action("Открыть VK", "video")
+        self.vk_paste_btn = action("Вставить cookies…", "copy")
         row1.addWidget(self.vk_open_btn)
         row1.addWidget(self.vk_paste_btn)
         row1.addStretch(1)
@@ -358,18 +355,13 @@ class MainWindow(QMainWindow):
         ltitle = QLabel("Звонок")
         ltitle.setObjectName("h2")
         link_card.layout.addWidget(ltitle)
-        self.vk_manual_check = QCheckBox("Использовать ссылку на звонок вручную")
+        self.vk_manual_check = Switch("Указать ссылку на звонок вручную")
         link_card.layout.addWidget(self.vk_manual_check)
         self.vk_manual_edit = QLineEdit()
         self.vk_manual_edit.setPlaceholderText("https://vk.ru/call/join/…")
         link_card.layout.addWidget(self.vk_manual_edit)
-        link_hint = QLabel(
-            "Без галочки приложение подпишет аккаунт на lazar и отправит боту /connect. "
-            "Галочка — если ссылку вы получили в чате сами (/link у бота)."
-        )
-        link_hint.setObjectName("small")
-        link_hint.setWordWrap(True)
-        link_card.layout.addWidget(link_hint)
+        self.link_hint = label("", "small", True)
+        link_card.layout.addWidget(self.link_hint)
         box.addWidget(link_card)
 
         connect_row = QHBoxLayout()
@@ -379,7 +371,7 @@ class MainWindow(QMainWindow):
         connect_row.addWidget(self.vk_connect_btn)
         connect_row.addStretch(1)
         box.addLayout(connect_row)
-        self.vk_status_label = QLabel("Джойнер не запущен")
+        self.vk_status_label = QLabel("Туннель отключён")
         self.vk_status_label.setObjectName("muted")
         self.vk_status_label.setWordWrap(True)
         box.addWidget(self.vk_status_label)
@@ -389,95 +381,78 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     def _build_settings_page(self) -> QWidget:
         page, box = self._scroll_page()
-        title = QLabel("Настройки")
-        title.setObjectName("h1")
-        box.addWidget(title)
+        header = QHBoxLayout()
+        header.setContentsMargins(29, 23, 29, 0)
+        header.addWidget(label("Настройки", "h1"))
+        header.addStretch()
+        self.settings_save_btn = action("Сохранить", "check", "primary")
+        header.addWidget(self.settings_save_btn)
+        page.layout().insertLayout(0, header)
 
         card = Card()
+        card.layout.addWidget(label("Сеть и маршрутизация", "h2"))
         form = QFormLayout()
-        form.setHorizontalSpacing(16)
+        form.setHorizontalSpacing(30)
         form.setVerticalSpacing(10)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         form.setLabelAlignment(Qt.AlignLeft)
 
         self.mixed_spin = QSpinBox()
         self.mixed_spin.setRange(1024, 65535)
-        form.addRow(self._form_label("Порт локального прокси (SOCKS5/HTTP)"), self.mixed_spin)
+        form.addRow(self._form_label("Порт прокси"), self.mixed_spin)
 
         self.controller_spin = QSpinBox()
         self.controller_spin.setRange(1024, 65535)
-        form.addRow(self._form_label("Порт API управления mihomo"), self.controller_spin)
+        form.addRow(self._form_label("Порт управления"), self.controller_spin)
 
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItem("rule — по правилам", "rule")
-        self.mode_combo.addItem("global — всё через выбранный сервер", "global")
+        self.mode_combo = Select()
+        self.mode_combo.addItem("По правилам", "rule")
+        self.mode_combo.addItem("Через выбранный сервер", "global")
         form.addRow(self._form_label("Режим"), self.mode_combo)
 
-        self.log_combo = QComboBox()
+        self.log_combo = Select()
         for level in ("info", "debug", "warning", "error", "silent"):
             self.log_combo.addItem(level, level)
-        form.addRow(self._form_label("Уровень логов ядра"), self.log_combo)
+        form.addRow(self._form_label("Уровень журнала"), self.log_combo)
 
         self.exclude_edit = QLineEdit()
-        form.addRow(self._form_label("Исключения из туннеля"), self.exclude_edit)
-
-        self.geoip_check = QCheckBox("Российские IP (GEOIP,RU) — напрямую")
-        form.addRow("", self.geoip_check)
-
-        self.tray_check = QCheckBox("Сворачивать в трей при закрытии окна")
-        form.addRow("", self.tray_check)
-
-        self.autostart_check = QCheckBox("Запускать при входе в систему (автозапуск)")
-        form.addRow("", self.autostart_check)
-
-        self.auto_connect_check = QCheckBox("Автоматически подключаться при запуске приложения")
-        form.addRow("", self.auto_connect_check)
-
-        self.allow_lan_check = QCheckBox(
-            "Разрешить подключение других устройств через прокси (локальная сеть)"
-        )
-        form.addRow("", self.allow_lan_check)
-        self.allow_lan_hint = QLabel(
-            "Прокси будет слушать все интерфейсы (0.0.0.0:<порт>) без пароля — любое "
-            "устройство в вашей сети сможет через него ходить в интернет. API управления "
-            "mihomo остаётся только на 127.0.0.1."
-        )
-        self.allow_lan_hint.setObjectName("small")
-        self.allow_lan_hint.setWordWrap(True)
-        form.addRow("", self.allow_lan_hint)
+        form.addRow(self._form_label("Исключения"), self.exclude_edit)
 
         card.layout.addLayout(form)
+        self.geoip_check = Switch("Российские IP-адреса напрямую")
+        card.layout.addWidget(self.geoip_check)
+        self.allow_lan_check = Switch("Разрешить доступ из локальной сети")
+        card.layout.addWidget(self.allow_lan_check)
+        self.allow_lan_hint = label(
+            "Прокси станет доступен без пароля на всех сетевых интерфейсах. "
+            "Включайте только в доверенной сети.", "small", True)
+        self.allow_lan_check.toggled.connect(self.allow_lan_hint.setVisible)
+        self.allow_lan_hint.hide()
+        card.layout.addWidget(self.allow_lan_hint)
         box.addWidget(card)
 
-        save_row = QHBoxLayout()
-        self.settings_save_btn = QPushButton("Сохранить и применить")
-        self.settings_save_btn.setObjectName("primary")
-        save_row.addWidget(self.settings_save_btn)
-        save_row.addStretch(1)
-        box.addLayout(save_row)
-
+        startup = Card()
+        startup.layout.addWidget(label("Запуск и работа в фоне", "h2"))
+        self.tray_check = Switch("Сворачивать в трей при закрытии окна")
+        self.autostart_check = Switch("Запускать при входе в Windows")
+        self.auto_connect_check = Switch("Подключаться при запуске Астрала")
+        for switch in (self.tray_check, self.autostart_check, self.auto_connect_check):
+            startup.layout.addWidget(switch)
+        box.addWidget(startup)
         self.updates = UpdatePanel(self)
         box.addWidget(self.updates)
 
-        info_card = Card()
-        note = QLabel(
-            "По умолчанию прокси-сервер доступен только на 127.0.0.1: allow-lan выключен, "
-            "а остальные входящие порты из профиля удаляются при запуске ядра. Пункт "
-            "«Разрешить подключение других устройств…» включает allow-lan и открывает "
-            "прокси в локальной сети. Автозапуск действует только для вашей учётной записи Windows."
-        )
-        note.setObjectName("small")
-        note.setWordWrap(True)
-        info_card.layout.addWidget(note)
-        paths = QLabel(
-            "Настройки: {}\nПрофили: {}\nЯдро: {}".format(
-                util.config_dir(), util.profiles_dir(), util.mihomo_home()
-            )
-        )
-        paths.setObjectName("small")
-        paths.setWordWrap(True)
-        paths.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        info_card.layout.addWidget(paths)
-        box.addWidget(info_card)
+        files = Card()
+        files.layout.addWidget(label("Файлы приложения", "h2"))
+        row = QHBoxLayout()
+        for title, directory in (("Настройки", util.config_dir()), ("Профили", util.profiles_dir()),
+                                 ("Ядро", util.mihomo_home())):
+            button = QPushButton(title)
+            button.setToolTip(str(directory))
+            button.clicked.connect(lambda _, path=directory: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))))
+            row.addWidget(button)
+        files.layout.addLayout(row)
+        box.addWidget(files)
         box.addStretch(1)
         return page
 
@@ -492,23 +467,25 @@ class MainWindow(QMainWindow):
         page = QWidget()
         page.setObjectName("page")
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(24, 20, 24, 20)
-        outer.setSpacing(10)
+        outer.setContentsMargins(29, 25, 29, 25)
+        outer.setSpacing(18)
         header = QHBoxLayout()
-        title = QLabel("Логи")
-        title.setObjectName("h1")
-        header.addWidget(title)
-        header.addStretch(1)
-        self.clear_log_btn = QPushButton("Очистить")
+        header.addWidget(label("Журнал", "h1"))
+        header.addStretch()
+        self.clear_log_btn = action("Очистить", "trash")
         header.addWidget(self.clear_log_btn)
         outer.addLayout(header)
+        self.log_search = QLineEdit()
+        self.log_search.setPlaceholderText("Поиск по журналу")
+        self.log_search.setClearButtonEnabled(True)
+        self.log_search.textChanged.connect(self._filter_log)
+        outer.addWidget(self.log_search)
+        self.log_lines = deque(maxlen=2500)
         self.log_view = QPlainTextEdit()
+        self.log_view.setObjectName("log")
         self.log_view.setReadOnly(True)
-        self.log_view.setMaximumBlockCount(2500)
-        self.log_view.setStyleSheet(
-            "QPlainTextEdit { font-family: 'DejaVu Sans Mono', 'JetBrains Mono', monospace; "
-            "font-size: 12px; background: #0a0e13; color: #c7d2de; }"
-        )
+        self.log_view.setMaximumBlockCount(self.log_lines.maxlen)
+        self.log_view.setPlaceholderText("Здесь появятся события подключения и сообщения ядра.")
         outer.addWidget(self.log_view, 1)
         return page
 
@@ -520,11 +497,14 @@ class MainWindow(QMainWindow):
         self.copy_btn.clicked.connect(self._copy_endpoint)
         self.probe_btn.clicked.connect(self._on_probe_clicked)
         self.server_combo.activated.connect(self._on_server_chosen)
-        self.add_chip_btn.clicked.connect(lambda: self._show_page(1))
+        self.add_home_btn.clicked.connect(self._open_add_menu)
+        self.profile_combo.activated.connect(
+            lambda i: self._choose_profile(self.profile_combo.itemData(i))
+        )
         self.add_profile_btn.clicked.connect(self._open_add_menu)
         self.settings_save_btn.clicked.connect(self._save_settings)
         self.autostart_check.clicked.connect(self._on_autostart_toggled)
-        self.clear_log_btn.clicked.connect(lambda: self.log_view.clear())
+        self.clear_log_btn.clicked.connect(self._clear_log)
 
         self.vk_open_btn.clicked.connect(self._vk_open)
         self.vk_paste_btn.clicked.connect(self._vk_paste)
@@ -534,16 +514,14 @@ class MainWindow(QMainWindow):
         self.vk_manual_check.toggled.connect(self._vk_manual_toggled)
         self.vk_manual_edit.editingFinished.connect(self._vk_manual_saved)
 
-        self.c.stateChanged.connect(self._on_state)
-        self.c.profilesChanged.connect(self._rebuild_profiles)
-        self.c.profilesChanged.connect(self._rebuild_chips)
-        self.c.profilesChanged.connect(self._refresh_vk_labels)
+        self.c.stateChanged.connect(self._profiles_changed)
+        self.c.profilesChanged.connect(self._profiles_changed)
         self.c.logMessage.connect(self._append_log)
         self.c.joinerStatus.connect(self._on_joiner_status)
         self.c.vkCookiesChanged.connect(self._on_vk_cookies)
         self.c.captchaUrl.connect(self._on_captcha)
         self.c.probeFinished.connect(self._on_probe_finished)
-        self.c.proxiesUpdated.connect(self._refresh_server_combo)
+        self.c.proxiesUpdated.connect(self._server_updated)
 
     # ================================================================== #
     # Трей
@@ -601,92 +579,61 @@ class MainWindow(QMainWindow):
     def _on_state(self) -> None:
         state = self.c.state
         port = self.c.settings.get("mixed_port")
-        power_state = {
-            "idle": "off",
-            "connecting": "connecting",
-            "connected": "connected",
-            "disconnecting": "connecting",
-            "error": "error",
-        }.get(state, "off")
-        self.power.set_state(power_state)
-        self.power.set_enabled(state in ("idle", "connected", "error"))
-
+        online = state == "connected"
+        busy = state in ("connecting", "disconnecting")
         profile = self.c.store.get(self.c.active_id)
-        profile_name = profile.name if profile else "—"
-
-        if state == "connected":
-            self.status_title.setText("Прокси подключён")
-            self.status_title.setStyleSheet(f"color: {theme.GREEN};")
-            server = self.c.selected_proxy or ""
-            sub = profile_name + (f" · {server}" if server else "")
-            self.status_sub.setText(sub)
-            self.status_sub.setStyleSheet("")
-            host = self._proxy_host()
-            self.top_pill.set_tone("ok", f"прокси {host}:{port}")
-        elif state == "connecting":
-            self.status_title.setText("Подключение…")
-            self.status_title.setStyleSheet(f"color: {theme.CYAN};")
-            self.status_sub.setText(self.c.phase or "Ждите…")
-            self.status_sub.setStyleSheet("")
-            self.top_pill.set_tone("warn", "подключение…")
-        elif state == "disconnecting":
-            self.status_title.setText("Отключение…")
-            self.status_title.setStyleSheet(f"color: {theme.CYAN};")
-            self.status_sub.setText(self.c.phase or "")
-            self.top_pill.set_tone("warn", "отключение…")
-        elif state == "error":
-            self.status_title.setText("Ошибка")
-            self.status_title.setStyleSheet(f"color: {theme.RED};")
-            self.status_sub.setText(self.c.error or "Неизвестная ошибка")
-            self.status_sub.setStyleSheet(f"color: {theme.RED};")
-            self.top_pill.set_tone("err", "прокси выключен")
-        else:
-            self.status_title.setText("Отключено")
-            self.status_title.setStyleSheet("")
-            self.status_sub.setText("Локальный прокси выключен")
-            self.status_sub.setStyleSheet("")
-            self.top_pill.set_tone("muted", "прокси выключен")
-
-        allow_lan = bool(self.c.settings.get("allow_lan", False))
-        host = self._proxy_host()
-        endpoint = f"SOCKS5 {host}:{port}  |  HTTP {host}:{port}"
-        self.endpoint_label.setText(endpoint)
-        if allow_lan:
-            self.endpoint_title.setText("Прокси для этого ПК и локальной сети")
-            self.endpoint_hint.setText(
-                "Доступ из локальной сети включён: на других устройствах укажите "
-                f"SOCKS5/HTTP {host}:{port} (без пароля)."
-            )
-        else:
-            self.endpoint_title.setText("Локальный прокси (только этот ПК)")
-            self.endpoint_hint.setText(
-                "Укажите этот SOCKS5/HTTP-прокси в браузере или системных настройках сети. "
-                "Доступ из локальной сети отключён: прокси слушает только 127.0.0.1."
-            )
-
-        self.timer_label.setText("")
+        self.sky.set_online(online)
+        self.mode_button.setText("  " + ("По правилам" if self.c.settings.get("mode") == "rule" else "Глобальный режим"))
+        title, subtitle, text = {
+            "idle": ("Отключено", "Прокси готов к запуску" if profile else "Добавьте профиль, чтобы начать",
+                     "Подключить" if profile else "Добавить профиль"),
+            "connected": ("Подключено", "Прокси работает", "Отключить"),
+            "connecting": ("Подключение", self.c.phase or "Пожалуйста, подождите…", "Подключение…"),
+            "disconnecting": ("Отключение", "Останавливаем прокси…", "Отключение…"),
+            "error": ("Ошибка", "Не удалось подключиться", "Повторить" if profile else "Добавить профиль"),
+        }[state]
+        self.status_title.setText(title)
+        self.status_sub.setText(subtitle)
+        self.error_info.setVisible(state == "error")
+        self.error_info.setText(self.c.error or "Неизвестная ошибка")
+        self.error_info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.add_home_btn.setVisible(bool(profile))
+        self.power.setEnabled(not busy)
+        self.power.setText("  " + text)
+        self.power.setIcon(icon("power" if profile or busy or online else "plus", "#ffffff"))
+        self.power.setProperty("online", online)
+        self.power.style().unpolish(self.power)
+        self.power.style().polish(self.power)
+        self.status_title.setStyleSheet(f"color: {theme.GREEN if online else theme.RED if state == 'error' else theme.TEXT};")
+        allow_lan = self.c.settings.get("allow_lan", False)
+        self.endpoint_label.setText(f"{self._proxy_host()}:{port}")
+        self.scope.setText("Локальная сеть" if allow_lan else "Только этот ПК")
+        self.endpoint_hint.setText(
+            "Доступ без пароля со всех сетевых интерфейсов." if allow_lan else
+            "Укажите этот адрес в настройках прокси браузера или приложения."
+        )
         self._tick()
+        if not online:
+            self._probe_results.clear()
+            self.probe_label.hide()
         self._refresh_server_combo()
-        self._rebuild_chips()
+        self._refresh_profiles_combo()
+        self._rebuild_profiles()
         self._refresh_vk_labels()
         if self._tray_toggle is not None:
-            self._tray_toggle.setText("Отключить" if state == "connected" else "Подключить")
+            self._tray_toggle.setText("Отключить" if online else "Подключить")
+            self._tray_toggle.setEnabled(not busy and bool(profile))
         if self._tray is not None:
-            self._tray.setToolTip(
-                "Астрал — защищено" if state == "connected" else f"Астрал — {self.status_title.text()}"
-            )
+            self._tray.setToolTip(f"Астрал — {title}")
 
     def _tick(self) -> None:
         if self.c.state == "connected" and self.c.started_at:
             total = max(0, int(time.time() - self.c.started_at))
             hours, rest = divmod(total, 3600)
             minutes, seconds = divmod(rest, 60)
-            if hours:
-                self.timer_label.setText(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
-            else:
-                self.timer_label.setText(f"{minutes:02d}:{seconds:02d}")
-        elif self.timer_label.text():
-            self.timer_label.setText("")
+            self.timer_label.setText(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
+        else:
+            self.timer_label.setText("00:00:00")
 
     # ================================================================== #
     # Главная: кнопка, серверы, копирование
@@ -696,7 +643,10 @@ class MainWindow(QMainWindow):
         if state == "connected":
             self.c.disconnect()
         elif state in ("idle", "error"):
-            self.c.connect()
+            if self.c.store.get(self.c.active_id):
+                self.c.connect()
+            else:
+                self._open_add_menu()
 
     def _proxy_host(self) -> str:
         if self.c.settings.get("allow_lan", False):
@@ -707,7 +657,14 @@ class MainWindow(QMainWindow):
         port = self.c.settings.get("mixed_port")
         text = f"{self._proxy_host()}:{port}"
         QApplication.clipboard().setText(text)
+        self.copy_btn.setText(" Скопировано")
+        self.copy_btn.setIcon(icon("check", theme.GREEN))
+        QTimer.singleShot(1600, self._reset_copy)
         self._append_log("app", f"Адрес прокси скопирован: {text}")
+
+    def _reset_copy(self):
+        self.copy_btn.setText(" Копировать")
+        self.copy_btn.setIcon(icon("copy"))
 
     def _refresh_server_combo(self) -> None:
         info = self.c.runtime_info
@@ -741,30 +698,44 @@ class MainWindow(QMainWindow):
             index = self.server_combo.findData(current)
             if index >= 0:
                 self.server_combo.setCurrentIndex(index)
+        if not self.server_combo.count():
+            self.server_combo.addItem("Из профиля" if self.c.state == "connected" else "После подключения")
+            self.server_combo.setEnabled(False)
+            self.probe_btn.setEnabled(False)
+        self.server_combo.setToolTip(self.server_combo.currentText())
         self.server_combo.blockSignals(False)
+
+    def _server_updated(self):
+        self._refresh_server_combo()
+        if self.probe_label.text() == "Выбираю сервер…":
+            self.probe_label.hide()
 
     def _on_server_chosen(self, index: int) -> None:
         name = self.server_combo.itemData(index)
         if name:
+            self.probe_label.show()
             self.probe_label.setText("Выбираю сервер…")
+            QTimer.singleShot(8000, self._server_updated)
             self.c.select_proxy(str(name))
 
     def _on_probe_clicked(self) -> None:
         if self.c.state != "connected":
             return
+        self.probe_label.show()
+        self.probe_btn.setEnabled(False)
         self.probe_label.setText("Проверяю серверы…")
         self.c.probe_proxies()
 
     def _on_probe_finished(self, results: dict) -> None:
-        self._probe_results = dict(results or {})
-        if not results:
-            self.probe_label.setText("Нет доступных серверов для проверки")
+        if self.c.state != "connected":
             return
-        parts = []
-        for name, delay in results.items():
-            parts.append(f"{name}: {'недоступен' if delay <= 0 else str(delay) + ' мс'}")
-        self.probe_label.setText("  ·  ".join(parts))
+        self._probe_results = dict(results or {})
         self._refresh_server_combo()
+        available = [d for d in self._probe_results.values() if d > 0]
+        self.probe_label.setText(
+            f"Доступно серверов — {len(available)} из {len(results)}. Лучшая задержка — {min(available)} мс."
+            if available else "Нет доступных серверов."
+        )
 
     # ================================================================== #
     # Профили
@@ -788,27 +759,25 @@ class MainWindow(QMainWindow):
     def _profile_card(self, profile: Profile) -> QWidget:
         card = Card()
         top = QHBoxLayout()
-        name = QLabel(profile.name)
-        name.setObjectName("h2")
-        top.addWidget(name)
+        mark = QLabel()
+        mark.setPixmap(icon("video" if profile.kind == "vk" else "layers", "#90b4ff").pixmap(21, 21))
+        top.addWidget(mark)
+        name = label(profile.name, "h2", True)
+        name.setToolTip(profile.name)
+        name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        top.addWidget(name, 1)
         if profile.id == self.c.active_id:
-            pill = QLabel("активен")
-            pill.setObjectName("pill")
-            top.addWidget(pill)
-        top.addStretch(1)
-        kind = QLabel(profile.kind_title)
-        kind.setObjectName("small")
-        top.addWidget(kind)
+            top.addWidget(label("Подключён" if self.c.state == "connected" else "Выбран", "pill"),
+                          0, Qt.AlignVCenter)
         card.layout.addLayout(top)
-
-        types = ", ".join(profile.proxy_types) if profile.proxy_types else "—"
-        meta_text = f"Серверов: {profile.proxies_count} · типы: {types}"
-        if profile.kind == "vk" and profile.source:
-            meta_text += " · ссылка сохранена"
-        meta = QLabel(meta_text)
-        meta.setObjectName("small")
-        meta.setWordWrap(True)
-        card.layout.addWidget(meta)
+        if profile.kind == "vk":
+            meta_text = "Звонок VK"
+        else:
+            types = ", ".join(t.upper() for t in profile.proxy_types)
+            meta_text = f"{profile.kind_title.capitalize()}   ·   Серверов — {profile.proxies_count}"
+            if types:
+                meta_text += "   ·   " + types
+        card.layout.addWidget(label(meta_text, "small", True))
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -825,11 +794,13 @@ class MainWindow(QMainWindow):
             update_btn = QPushButton("Обновить")
             update_btn.clicked.connect(lambda _=False, p=profile: self._profile_update(p))
             buttons.addWidget(update_btn)
+        buttons.addStretch(1)
         delete_btn = QPushButton("Удалить")
         delete_btn.setObjectName("danger")
         delete_btn.clicked.connect(lambda _=False, p=profile: self._profile_delete(p))
         buttons.addWidget(delete_btn)
-        buttons.addStretch(1)
+        for button in (delete_btn, connect_btn):
+            button.setEnabled(self.c.state not in ("connecting", "disconnecting"))
         card.layout.addLayout(buttons)
         return card
 
@@ -845,7 +816,7 @@ class MainWindow(QMainWindow):
         def done(_result) -> None:
             self._append_log("app", f"Профиль «{profile.name}» обновлён")
             self._rebuild_profiles()
-            self._rebuild_chips()
+            self._refresh_profiles_combo()
             if self.c.state == "connected" and self.c.active_id == profile.id:
                 self._append_log("app", "Переподключите профиль, чтобы применить изменения")
 
@@ -872,16 +843,17 @@ class MainWindow(QMainWindow):
             self.c.settings.set("active_profile", "")
             self.c.settings.save()
             self.c.active_id = ""
-        self._rebuild_profiles()
-        self._rebuild_chips()
         self.c.profilesChanged.emit()
 
     def _open_add_menu(self) -> None:
-        menu = QMenu(self)
+        menu = QMenu()
         sub_action = menu.addAction("Подписка по ссылке…")
         file_action = menu.addAction("Из файла…")
         vk_action = menu.addAction("VK-туннель")
-        chosen = menu.exec_(self.add_profile_btn.mapToGlobal(self.add_profile_btn.rect().bottomLeft()))
+        source = self.sender()
+        if not isinstance(source, QPushButton):
+            source = self.add_profile_btn
+        chosen = menu.exec_(source.mapToGlobal(source.rect().bottomLeft()))
         if chosen is None:
             return
         if chosen == sub_action:
@@ -938,36 +910,39 @@ class MainWindow(QMainWindow):
 
         self.c._run_task(lambda: self.c.store.add_file(path), done, failed)
 
-    def _rebuild_chips(self) -> None:
-        while self.chips_layout.count():
-            item = self.chips_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.hide()
-                widget.deleteLater()
+    def _profiles_changed(self):
         profiles = self.c.store.all()
-        for profile in profiles:
-            chip = Chip(profile.name)
-            chip.setChecked(profile.id == self.c.active_id)
-            chip.clicked.connect(lambda _=False, pid=profile.id: self._on_chip(pid))
-            self.chips_layout.addWidget(chip)
-        self.chips_layout.addStretch(1)
+        if profiles and not self.c.store.get(self.c.active_id) and self.c.state in ("idle", "error"):
+            self.c.active_id = profiles[0].id
+            self.c.settings.set("active_profile", self.c.active_id)
+            self.c.settings.save()
+        self._on_state()
 
-    def _on_chip(self, profile_id: str) -> None:
+    def _refresh_profiles_combo(self):
+        combo = self.profile_combo
+        combo.clear()
+        for profile in self.c.store.all():
+            combo.addItem(profile.name, profile.id)
+        combo.setEnabled(bool(combo.count()) and self.c.state not in ("connecting", "disconnecting"))
+        if not combo.count():
+            combo.addItem("Нет профилей")
+        combo.setCurrentIndex(max(0, combo.findData(self.c.active_id)))
+        combo.setToolTip(combo.currentText())
+
+    def _choose_profile(self, profile_id: str) -> None:
         if self.c.state == "connected":
             if self.c.active_id != profile_id:
                 self.c.connect(profile_id)
             else:
-                self._rebuild_chips()
+                self._refresh_profiles_combo()
             return
         if self.c.state in ("connecting", "disconnecting"):
-            self._rebuild_chips()
+            self._refresh_profiles_combo()
             return
         self.c.active_id = profile_id
         self.c.settings.set("active_profile", profile_id)
         self.c.settings.save()
         self._on_state()
-        self._rebuild_profiles()
 
     # ================================================================== #
     # VK-туннель
@@ -998,7 +973,14 @@ class MainWindow(QMainWindow):
     def _vk_manual_toggled(self, checked: bool) -> None:
         self.c.settings.set("vk_use_manual_link", bool(checked))
         self.c.settings.save()
-        self.vk_manual_edit.setEnabled(bool(checked))
+        self._show_manual_link(checked)
+
+    def _show_manual_link(self, checked):
+        self.vk_manual_edit.setVisible(checked)
+        self.link_hint.setText(
+            "Вставьте ссылку на звонок из чата с ботом." if checked else
+            "При подключении Астрал подпишет ваш аккаунт на сообщество lazar и отправит боту /connect."
+        )
 
     def _vk_manual_saved(self) -> None:
         self.c.settings.set("vk_manual_link", self.vk_manual_edit.text().strip())
@@ -1061,6 +1043,7 @@ class MainWindow(QMainWindow):
         level_index = self.log_combo.findData(s.get("log_level", "info"))
         self.log_combo.setCurrentIndex(max(0, level_index))
         self.exclude_edit.setText(str(s.get("exclude_patterns", "")))
+        self.exclude_edit.setCursorPosition(0)
         self.geoip_check.setChecked(bool(s.get("geoip_enabled", True)))
         self.tray_check.setChecked(bool(s.get("minimize_to_tray", True)))
         self.autostart_check.setChecked(autostart.is_enabled())
@@ -1068,7 +1051,7 @@ class MainWindow(QMainWindow):
         self.allow_lan_check.setChecked(bool(s.get("allow_lan", False)))
         self.vk_manual_check.setChecked(bool(s.get("vk_use_manual_link", False)))
         self.vk_manual_edit.setText(str(s.get("vk_manual_link", "") or ""))
-        self.vk_manual_edit.setEnabled(self.vk_manual_check.isChecked())
+        self._show_manual_link(self.vk_manual_check.isChecked())
 
     def _on_autostart_toggled(self, checked: bool) -> None:
         if checked:
@@ -1115,6 +1098,8 @@ class MainWindow(QMainWindow):
             self.autostart_check.setChecked(want_autostart)
         s.set("autostart", want_autostart)
         s.save()
+        self.settings_save_btn.setText(" Сохранено")
+        QTimer.singleShot(1700, lambda: self.settings_save_btn.setText(" Сохранить"))
         self._append_log("app", "Настройки сохранены")
         self._on_state()
         if self.c.state == "connected":
@@ -1127,4 +1112,17 @@ class MainWindow(QMainWindow):
     def _append_log(self, source: str, text: str) -> None:
         stamp = time.strftime("%H:%M:%S")
         for line in str(text).splitlines() or [""]:
-            self.log_view.appendPlainText(f"[{stamp}] {source}: {line}")
+            entry = f"[{stamp}] {source}: {line}"
+            self.log_lines.append(entry)
+            if self.log_search.text().casefold() in entry.casefold():
+                self.log_view.appendPlainText(entry)
+
+    def _clear_log(self):
+        self.log_lines.clear()
+        self.log_view.clear()
+
+    def _filter_log(self, text):
+        query = text.casefold()
+        self.log_view.setPlainText("\n".join(line for line in self.log_lines if query in line.casefold()))
+        self.log_view.setPlaceholderText("Совпадений нет" if query else "Здесь появятся события подключения и сообщения ядра.")
+        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())

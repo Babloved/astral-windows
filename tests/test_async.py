@@ -10,7 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Нативные метрики шрифтов Windows необходимы для проверки размеров элементов.
+os.environ.setdefault("QT_QPA_PLATFORM", "windows")
 
 try:
     from PyQt5.QtCore import QEventLoop, QThread, QTimer

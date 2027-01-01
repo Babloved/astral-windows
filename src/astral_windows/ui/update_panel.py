@@ -5,10 +5,10 @@ import threading
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
-from PyQt5.QtWidgets import QCheckBox, QLabel, QMessageBox, QPushButton
+from PyQt5.QtWidgets import QLabel, QMessageBox
 
 from .. import __version__, updates
-from .widgets import Card
+from .widgets import Card, Switch, action, label
 
 
 class UpdatePanel(Card):
@@ -17,11 +17,12 @@ class UpdatePanel(Card):
     def __init__(self, window):
         super().__init__()
         self.window = window
-        self.auto = QCheckBox("Проверять обновления при запуске и каждые 12 часов")
+        self.layout.addWidget(label("Обновления", "h2"))
+        self.auto = Switch("Проверять при запуске и каждые 12 часов")
         self.auto.setChecked(window.c.settings.get("auto_update", True))
         self.status = QLabel(f"Установлена версия {__version__}")
         self.status.setWordWrap(True)
-        self.button = QPushButton("Проверить обновления")
+        self.button = action("Проверить обновления", "download")
         self.button.clicked.connect(self._manual)
         self.finished.connect(self._done)
         self.layout.addWidget(self.auto)
