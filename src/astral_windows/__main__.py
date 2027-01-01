@@ -22,6 +22,16 @@ def main(argv: list[str] | None = None) -> int:
     if "--version" in args[1:]:
         print(f"{APP_NAME} {__version__} (Windows)")
         return 0
+    if args[1:] == ["--self-test-autostart"]:
+        # Exercise the frozen COM bindings without touching Windows Startup.
+        import tempfile
+        from pathlib import Path
+        from . import autostart
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shortcut = Path(tmp) / "Астрал.lnk"
+            autostart.sync(True, path=shortcut)
+            return 0 if autostart.is_enabled(path=shortcut) else 1
     util.ensure_dirs()
     lock = QLockFile(str(util.config_dir() / "astral.lock"))
     lock.setStaleLockTime(0)

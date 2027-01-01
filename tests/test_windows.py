@@ -33,6 +33,16 @@ class WindowsTest(unittest.TestCase):
                 autostart.sync(False)
                 self.assertFalse(shortcut.exists())
 
+    def test_shortcut_dependency_failure_does_not_block_startup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Астрал.lnk"
+            path.touch()
+            with mock.patch.object(autostart, "_link") as link:
+                link.return_value.GetPath.side_effect = ModuleNotFoundError("win32timezone")
+                self.assertFalse(autostart.is_enabled(path=path))
+                link.return_value.GetPath.assert_called_once_with(0)
+            self.assertTrue(path.exists())
+
     def test_move_profiles(self):
         from astral_windows.profiles import ProfileStore
         with tempfile.TemporaryDirectory() as tmp:

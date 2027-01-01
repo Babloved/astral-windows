@@ -27,22 +27,26 @@ def _target():
     return exe.with_name("pythonw.exe"), subprocess.list2cmdline([str(launcher), "--minimized"])
 
 
-def is_enabled() -> bool:
+def is_enabled(*, path: Path | None = None) -> bool:
     try:
-        path = shortcut_path()
+        if path is None:
+            path = shortcut_path()
         if not path.is_file():
             return False
         link = _link()
         link.QueryInterface(pythoncom.IID_IPersistFile).Load(str(path))
         exe, args = _target()
         return Path(link.GetPath(0)[0]) == exe and link.GetArguments() == args
-    except (OSError, pythoncom.com_error):
+    # GetPath also converts WIN32_FIND_DATA timestamps through win32timezone.
+    # A failed shortcut lookup must not prevent the main window from opening.
+    except (OSError, pythoncom.com_error, ImportError, ValueError, OverflowError):
         return False
 
 
-def sync(enabled: bool) -> None:
+def sync(enabled: bool, *, path: Path | None = None) -> None:
     try:
-        path = shortcut_path()
+        if path is None:
+            path = shortcut_path()
         if not enabled:
             path.unlink(missing_ok=True)
             return

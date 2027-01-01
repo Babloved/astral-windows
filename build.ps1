@@ -29,9 +29,12 @@ if (!$ReuseBinaries) {
 Confirm-Success
 $coreHash = (Get-FileHash bin\mihomo.exe -Algorithm SHA256).Hash.ToLowerInvariant()
 "SHA256 = '$coreHash'" | Set-Content -Encoding ascii build\_astral_core_hash.py
-& $Python -m PyInstaller --noconfirm --onefile --windowed --runtime-tmpdir '.' --noupx --log-level WARN --name Astral-Windows-x64 --icon "$PSScriptRoot\share\astral.png" --specpath build --paths "$PSScriptRoot\src" --paths "$PSScriptRoot\build" --add-data "$PSScriptRoot\share;share" --add-data "$PSScriptRoot\licenses;licenses" --add-binary "$PSScriptRoot\bin\mihomo.exe;bin" --add-binary "$PSScriptRoot\bin\astral-relay.exe;bin" src/launcher.py
+& $Python -m PyInstaller --noconfirm --onefile --windowed --runtime-tmpdir '.' --noupx --hidden-import win32timezone --log-level WARN --name Astral-Windows-x64 --icon "$PSScriptRoot\share\astral.png" --specpath build --paths "$PSScriptRoot\src" --paths "$PSScriptRoot\build" --add-data "$PSScriptRoot\share;share" --add-data "$PSScriptRoot\licenses;licenses" --add-binary "$PSScriptRoot\bin\mihomo.exe;bin" --add-binary "$PSScriptRoot\bin\astral-relay.exe;bin" src/launcher.py
 Confirm-Success
 $file = Get-Item dist\Astral-Windows-x64.exe
+# pywin32 loads win32timezone dynamically only when a shortcut exists.
+& $Python -c "import subprocess,sys; subprocess.run([sys.argv[1], '--self-test-autostart'], check=True, timeout=60)" $file.FullName
+Confirm-Success
 $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $($file.Name)" | Set-Content -Encoding ascii dist\SHA256SUMS.txt
 Write-Host "Astral $version $hash"
